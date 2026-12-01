@@ -146,6 +146,10 @@ class DatabaseHelper {
 
   Future<void> wipeAllData() async {
     final db = await database;
+    await db.transaction(clearTables);
+  }
+
+  Future<void> clearTables(DatabaseExecutor db) async {
     await db.delete('payroll_periods');
     await db.delete('account_transactions');
     await db.delete('payments');

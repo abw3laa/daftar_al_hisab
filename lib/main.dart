@@ -5,10 +5,6 @@ import 'package:provider/provider.dart';
 import 'l10n/app_localizations.dart';
 import 'providers/app_data.dart';
 import 'screens/home_shell.dart';
-import 'services/update_service.dart';
-import 'widgets/update_dialog.dart';
-import 'widgets/whats_new_dialog.dart';
-import 'services/notification_service.dart';
 import 'theme/app_theme.dart';
 
 void main() {
@@ -30,27 +26,24 @@ class _DaftarAlHisabAppState extends State<DaftarAlHisabApp> {
   void initState() {
     super.initState();
     _appData = AppData();
-    NotificationService.instance.init();
-    _appData.init().then((_) {
-      if (!mounted) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _runStartupUpdateFlow();
-      });
-    });
+    _initialize();
   }
 
-  Future<void> _runStartupUpdateFlow() async {
-    if (!mounted) return;
+  String? _startupError;
 
-    final update = await UpdateService.checkForUpdate();
-    if (!mounted) return;
-
-    if (update != null) {
-      await UpdateDialog.show(context, update, _appData.language);
-      if (!mounted) return;
+  Future<void> _initialize() async {
+    try {
+      await _appData.init();
+      if (mounted) setState(() => _startupError = null);
+    } catch (e) {
+      if (mounted) setState(() => _startupError = e.toString());
     }
+  }
 
-    await WhatsNewDialog.showIfNeeded(context, _appData.language);
+  @override
+  void dispose() {
+    _appData.dispose();
+    super.dispose();
   }
 
   @override
@@ -78,9 +71,28 @@ class _DaftarAlHisabAppState extends State<DaftarAlHisabApp> {
                 child: child ?? const SizedBox.shrink(),
               );
             },
-            home: appData.isLoading
-                ? const _SplashScreen()
-                : const HomeShell(),
+            home: _startupError != null
+                ? Scaffold(
+                    body: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.error_outline, size: 48),
+                          const SizedBox(height: 16),
+                          Text(_startupError!, textAlign: TextAlign.center),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: () {
+                              setState(() => _startupError = null);
+                              _initialize();
+                            },
+                            child: Text(appData.language.code == 'ar' ? 'إعادة المحاولة' : appData.language.code == 'tr' ? 'Tekrar dene' : 'Retry'),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  )
+                : appData.isLoading ? const _SplashScreen() : const HomeShell(),
           );
         },
       ),

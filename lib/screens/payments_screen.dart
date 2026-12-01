@@ -102,7 +102,7 @@ class PaymentsScreen extends StatelessWidget {
               onPressed: () async {
                 final amount = double.tryParse(
                     amountController.text.trim().replaceAll(',', '.'));
-                if (amount == null || amount <= 0) {
+                if (amount == null || !amount.isFinite || amount <= 0) {
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                       content: Text(_localized(data,
                           'أدخل مبلغًا صحيحًا أكبر من صفر',
@@ -110,6 +110,7 @@ class PaymentsScreen extends StatelessWidget {
                           'Sıfırdan büyük geçerli bir tutar girin'))));
                   return;
                 }
+                try {
                 if (initial == null) {
                   createdPayment = await data.addPayment(
                     workerId: workerId,
@@ -119,14 +120,19 @@ class PaymentsScreen extends StatelessWidget {
                     date: date,
                   );
                 } else {
-                  initial
+                  final updated = Payment.fromMap(initial.toMap())
                     ..amount = amount
                     ..type = type
                     ..notes = notesController.text.trim()
                     ..date = date;
-                  await data.updatePayment(initial);
+                  await data.updatePayment(updated);
                 }
                 if (ctx.mounted) Navigator.pop(ctx);
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+                  }
+                }
               },
               child: Text(data.t('save')),
             ),

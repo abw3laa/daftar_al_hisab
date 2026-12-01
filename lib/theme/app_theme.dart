@@ -3,31 +3,31 @@ import 'package:google_fonts/google_fonts.dart';
 
 /// Colors extracted from the Daftar Al-Hisab Stitch design system.
 class AppColors {
-  static const primary = Color(0xFF091426);
+  static const primary = Color(0xFF102B3F);
   static const primaryContainer = Color(0xFF1E293B);
   static const onPrimaryContainer = Color(0xFF8590A6);
-  static const secondary = Color(0xFF006C4A); // emerald - positive
-  static const secondaryContainer = Color(0xFF82F5C1);
+  static const secondary = Color(0xFF08786A); // emerald - positive
+  static const secondaryContainer = Color(0xFFB1F0DE);
   static const onSecondaryContainer = Color(0xFF00714E);
   static const error = Color(0xFFBA1A1A); // sharp red - debts/negative
   static const errorContainer = Color(0xFFFFDAD6);
   static const onErrorContainer = Color(0xFF93000A);
 
-  static const background = Color(0xFFF7F9FC);
+  static const background = Color(0xFFF2F6F6);
   static const onBackground = Color(0xFF131B2E);
-  static const surface = Color(0xFFFAF8FF);
+  static const surface = Color(0xFFFFFFFF);
   static const surfaceContainerLowest = Color(0xFFFFFFFF);
-  static const surfaceContainerLow = Color(0xFFF2F3FF);
-  static const surfaceContainer = Color(0xFFEAEDFF);
-  static const surfaceContainerHigh = Color(0xFFE2E7FF);
+  static const surfaceContainerLow = Color(0xFFF0F5F4);
+  static const surfaceContainer = Color(0xFFE6EEED);
+  static const surfaceContainerHigh = Color(0xFFD8E6E3);
   static const outline = Color(0xFF75777D);
   static const outlineVariant = Color(0xFFC5C6CD);
   static const onSurfaceVariant = Color(0xFF45474C);
 
   // Dark mode surfaces
-  static const darkBackground = Color(0xFF0F1420);
-  static const darkSurfaceContainer = Color(0xFF1B2436);
-  static const darkSurfaceContainerLow = Color(0xFF161D2C);
+  static const darkBackground = Color(0xFF101D27);
+  static const darkSurfaceContainer = Color(0xFF192D38);
+  static const darkSurfaceContainerLow = Color(0xFF142530);
 }
 
 class AppTheme {
@@ -43,7 +43,11 @@ class AppTheme {
       seedColor: AppColors.primary,
       brightness: Brightness.light,
       primary: AppColors.primary,
+      primaryContainer: const Color(0xFFD9E8EF),
+      onPrimaryContainer: AppColors.primary,
       secondary: AppColors.secondary,
+      secondaryContainer: AppColors.secondaryContainer,
+      onSecondaryContainer: AppColors.onSecondaryContainer,
       error: AppColors.error,
       surface: AppColors.surface,
     );
@@ -69,7 +73,7 @@ class AppTheme {
         color: AppColors.surfaceContainerLowest,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(22),
           side: const BorderSide(color: Color(0xFFE5EAF1)),
         ),
       ),
@@ -112,18 +116,19 @@ class AppTheme {
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: AppColors.secondary,
         foregroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: AppColors.surfaceContainerLowest,
-        height: 72,
+        height: 76,
         indicatorColor: AppColors.secondaryContainer,
-        indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
         labelTextStyle: WidgetStateProperty.all(
           GoogleFonts.ibmPlexSansArabic(fontSize: 12, fontWeight: FontWeight.w600),
         ),
       ),
-      dividerTheme: const DividerThemeData(color: Color(0xFFF1F5F9), thickness: 1),
+      listTileTheme: const ListTileThemeData(contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 4)),
+      dividerTheme: const DividerThemeData(color: Color(0xFFE4EEEC), thickness: 1),
     );
   }
 
@@ -131,7 +136,10 @@ class AppTheme {
     final scheme = ColorScheme.fromSeed(
       seedColor: AppColors.primary,
       brightness: Brightness.dark,
+      primary: const Color(0xFFA9D4E7),
       secondary: AppColors.secondaryContainer,
+      secondaryContainer: const Color(0xFF164A43),
+      onSecondaryContainer: AppColors.secondaryContainer,
       error: const Color(0xFFFFB4AB),
     );
     return ThemeData(
@@ -156,7 +164,7 @@ class AppTheme {
         color: AppColors.darkSurfaceContainer,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(22),
           side: const BorderSide(color: Color(0xFF2A3548)),
         ),
       ),
@@ -182,13 +190,13 @@ class AppTheme {
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: AppColors.secondaryContainer,
         foregroundColor: AppColors.primary,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 72,
+        height: 76,
         backgroundColor: AppColors.darkSurfaceContainer,
         indicatorColor: AppColors.secondary,
-        indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       ),
     );
   }

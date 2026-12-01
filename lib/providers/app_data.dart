@@ -86,24 +86,20 @@ class AppData extends ChangeNotifier {
   }
 
   Future<void> reloadAll() async {
-    isLoading = true;
-    notifyListeners();
     final db = await _dbHelper.database;
-    final workshopMaps = await db.query('workshops', orderBy: 'created_at DESC');
-    final workerMaps = await db.query('workers', orderBy: 'created_at DESC');
-    final journalMaps = await db.query('journal_entries', orderBy: 'date DESC');
-    final paymentMaps = await db.query('payments', orderBy: 'date DESC');
-    final payrollMaps = await db.query('payroll_periods', orderBy: 'year DESC, month DESC');
-
-    workshops = workshopMaps.map((e) => Workshop.fromMap(e)).toList();
-    workers = workerMaps.map((e) => Worker.fromMap(e)).toList();
-    journalEntries = journalMaps.map((e) => JournalEntry.fromMap(e)).toList();
-    payments = paymentMaps.map((e) => Payment.fromMap(e)).toList();
-    payrollPeriods = payrollMaps.map((e) => PayrollPeriod.fromMap(e)).toList();
-    // The ledger is derived from the two source tables. Repair old partial
-    // writes and orphan entries, including those left by deleted workshops.
-    await rebuildAccountingLedger();
-
+    await db.transaction((txn) async {
+      final newWorkshops = (await txn.query('workshops', orderBy: 'created_at DESC')).map(Workshop.fromMap).toList();
+      final newWorkers = (await txn.query('workers', orderBy: 'created_at DESC')).map(Worker.fromMap).toList();
+      final newEntries = (await txn.query('journal_entries', orderBy: 'date DESC')).map(JournalEntry.fromMap).toList();
+      final newPayments = (await txn.query('payments', orderBy: 'date DESC')).map(Payment.fromMap).toList();
+      final newPeriods = (await txn.query('payroll_periods', orderBy: 'year DESC, month DESC')).map(PayrollPeriod.fromMap).toList();
+      await _rebuildLedger(txn, newEntries, newPayments);
+      workshops = newWorkshops;
+      workers = newWorkers;
+      journalEntries = newEntries;
+      payments = newPayments;
+      payrollPeriods = newPeriods;
+    });
     isLoading = false;
     notifyListeners();
   }
@@ -569,6 +565,26 @@ class AppData extends ChangeNotifier {
     notifyListeners();
     _scheduleAutoBackup();
     return entry;
+  }
+
+  /// Saves an entire batch atomically using selected IDs, not ambiguous names.
+  Future<void> addJournalBatch(List<JournalEntry> entries) async {
+    if (entries.isEmpty) return;
+    for (final entry in entries) {
+      _ensurePeriodOpen(entry.date);
+      _validateJournalAmounts(entry.wage, entry.workFraction, entry.overtimeHours,
+          entry.overtimeRate, entry.deduction);
+    }
+    final db = await _dbHelper.database;
+    await db.transaction((txn) async {
+      for (final entry in entries) {
+        await txn.insert('journal_entries', entry.toMap());
+        await _upsertJournalLedger(txn, entry);
+      }
+    });
+    journalEntries.insertAll(0, entries);
+    notifyListeners();
+    _scheduleAutoBackup();
   }
 
   /// Throws when a journal/payment belongs to a closed payroll period.

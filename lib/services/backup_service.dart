@@ -29,6 +29,12 @@ class BackupService {
             (row['id'] as String).trim().isEmpty || !ids.add(row['id'] as String)) {
           throw FormatException('Invalid or duplicate record in $key');
         }
+        if (key == 'payroll_periods' &&
+            (row['year'] is! int || row['month'] is! int ||
+             (row['month'] as int) < 1 || (row['month'] as int) > 12 ||
+             !['open', 'closed'].contains(row['status']))) {
+          throw const FormatException('Invalid payroll period');
+        }
         for (final field in ['created_at', if (key == 'journal_entries' || key == 'payments') 'date']) {
           final value = row[field];
           if (value is! String || DateTime.tryParse(value) == null) {

@@ -82,7 +82,7 @@ class _HomeShellState extends State<HomeShell> {
         index: _index,
         children: screens,
       ),
-      bottomNavigationBar: NavigationBar(height: 72,
+      bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: [

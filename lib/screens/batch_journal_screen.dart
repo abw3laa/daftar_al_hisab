@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
+import '../models/journal_entry.dart';
 
 import '../providers/app_data.dart';
 import '../theme/app_theme.dart';
@@ -24,6 +26,12 @@ class _BatchRow {
     wage.text = defaultWage == defaultWage.roundToDouble() ? defaultWage.toInt().toString() : defaultWage.toStringAsFixed(2);
   }
   double n(TextEditingController c) => double.tryParse(c.text.trim().replaceAll(',', '.')) ?? 0;
+  bool get valid => [wage, overtimeHours, overtimeRate, deduction].every((c) {
+    final raw = c.text.trim();
+    if (raw.isEmpty) return c != wage;
+    final v = double.tryParse(raw.replaceAll(',', '.'));
+    return v != null && v.isFinite && v >= 0;
+  });
   double get total => present ? ((n(wage) * fraction) + (n(overtimeHours) * n(overtimeRate)) - n(deduction)).clamp(0, double.infinity).toDouble() : 0;
   void dispose() { wage.dispose(); overtimeHours.dispose(); overtimeRate.dispose(); deduction.dispose(); }
 }
@@ -63,25 +71,28 @@ class _BatchJournalScreenState extends State<BatchJournalScreen> {
     if (workshop == null) return;
     setState(() => _saving = true);
     try {
-      for (final row in _rows.values) {
-        final worker = data.workerById(row.workerId);
-        if (worker == null) continue;
-        await data.addJournalEntry(
-          workerName: worker.name,
-          workshopName: workshop.name,
-          wage: row.n(row.wage),
-          workFraction: row.fraction,
-          overtimeHours: row.n(row.overtimeHours),
-          overtimeRate: row.n(row.overtimeRate),
-          deduction: row.n(row.deduction),
-          date: _date,
-          present: row.present,
-        );
+      if (_rows.values.any((row) => !row.valid)) {
+        throw const FormatException('أدخل قيماً رقمية صحيحة وغير سالبة لجميع العمال');
       }
+      final entries = _rows.values.map((row) => JournalEntry(
+        id: const Uuid().v4(),
+        workerId: row.workerId,
+        workshopId: workshop.id,
+        wage: row.n(row.wage),
+        workFraction: row.fraction,
+        overtimeHours: row.n(row.overtimeHours),
+        overtimeRate: row.n(row.overtimeRate),
+        deduction: row.n(row.deduction),
+        date: _date,
+        present: row.present,
+      )).toList();
+      await data.addJournalBatch(entries);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تسجيل يوميات العمال بنجاح')));
         Navigator.pop(context, true);
       }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
     } finally {
       if (mounted) setState(() => _saving = false);
     }

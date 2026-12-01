@@ -111,7 +111,7 @@ class _AddJournalScreenState extends State<AddJournalScreen> {
       return required ? _required(value, data) : null;
     }
     final number = double.tryParse(value.trim().replaceAll(',', '.'));
-    if (number == null || number < 0) {
+    if (number == null || !number.isFinite || number < 0) {
       return _localized(data, 'أدخل رقمًا صالحًا غير سالب',
           'Enter a valid non-negative number', 'Geçerli ve negatif olmayan bir sayı girin');
     }
@@ -129,7 +129,7 @@ class _AddJournalScreenState extends State<AddJournalScreen> {
 
     try {
       if (widget.isEditing) {
-        final entry = widget.initialEntry!;
+        final entry = JournalEntry.fromMap(widget.initialEntry!.toMap());
         final worker = await data.findOrCreateWorkerByName(
           _workerController.text.trim(),
         );
@@ -163,6 +163,10 @@ class _AddJournalScreenState extends State<AddJournalScreen> {
         );
       }
       if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }

@@ -60,19 +60,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
       builder: (context, data, _) {
         final entries = data.entriesForDate(_selectedDate)
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        final theme = Theme.of(context);
+        final dailyTotal = entries.fold<double>(0, (sum, entry) => sum + entry.calculatedWage);
         return Scaffold(
           body: RefreshIndicator(
             onRefresh: data.reloadAll,
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+              physics: const AlwaysScrollableScrollPhysics(),
               children: [
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF102B3F), Color(0xFF105F59)],
+                      begin: Alignment.topLeft, end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Icon(Icons.account_balance_wallet_outlined, color: Color(0xFFA9EBD4), size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(_localized(data, 'ملخص اليوم', 'Daily overview', 'Günlük özet'),
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15))),
+                      Text(Formatters.date(_selectedDate), style: const TextStyle(color: Color(0xFFCAE8E2), fontSize: 12)),
+                    ]),
+                    const SizedBox(height: 16),
+                    Text(_localized(data, 'إجمالي أجور اليوم', 'Total daily wages', 'Günlük ücret toplamı'),
+                      style: const TextStyle(color: Color(0xFFCAE8E2), fontSize: 13)),
+                    const SizedBox(height: 4),
+                    Text(Formatters.currency(dailyTotal, data.currencySymbol),
+                      style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 16),
+                    const Divider(color: Color(0x557CCDBA)),
+                    Row(children: [
+                      Expanded(child: _OverviewMetric(label: _localized(data, 'اليوميات', 'Entries', 'Kayıtlar'), value: entries.length)),
+                      Expanded(child: _OverviewMetric(label: _localized(data, 'الحضور', 'Present', 'Mevcut'), value: entries.where((e) => e.present).length)),
+                      Expanded(child: _OverviewMetric(label: _localized(data, 'الغياب', 'Absent', 'Devamsız'), value: entries.where((e) => !e.present).length)),
+                    ]),
+                  ]),
+                ),
+                const SizedBox(height: 20),
                 Row(
                   children: [
                     IconButton(onPressed: () => _changeMonth(-1), icon: const Icon(Icons.chevron_left)),
-                    Expanded(child: Text(_monthTitle(data), textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800))),
+                    Expanded(child: Text(_monthTitle(data), textAlign: TextAlign.center, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
                     IconButton(onPressed: () => _changeMonth(1), icon: const Icon(Icons.chevron_right)),
                     IconButton(
-                      tooltip: 'Today',
+                      tooltip: _localized(data, 'اليوم', 'Today', 'Bugün'),
                       onPressed: () => setState(() {
                         final now = DateTime.now();
                         _month = DateTime(now.year, now.month);
@@ -153,7 +189,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             icon: const Icon(Icons.add_circle_outline),
-            label: const Text('تسجيل يومية'),
+            label: Text(data.t('record_journal')),
           ),
         );
       },
@@ -178,6 +214,7 @@ class _CalendarGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
     final firstDayOffset = DateTime(month.year, month.month, 1).weekday - 1;
     final totalCells = ((firstDayOffset + daysInMonth + 6) ~/ 7) * 7;
@@ -197,7 +234,7 @@ class _CalendarGrid extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: Colors.grey.shade600,
+                              color: scheme.onSurfaceVariant,
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
                             ),
@@ -211,7 +248,7 @@ class _CalendarGrid extends StatelessWidget {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: totalCells,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 7, mainAxisExtent: 78, crossAxisSpacing: 3, mainAxisSpacing: 3),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 7, mainAxisExtent: 68, crossAxisSpacing: 3, mainAxisSpacing: 3),
               itemBuilder: (context, index) {
                 if (index < firstDayOffset || index >= firstDayOffset + daysInMonth) return const SizedBox.shrink();
                 final date = DateTime(month.year, month.month, index - firstDayOffset + 1);
@@ -226,17 +263,15 @@ class _CalendarGrid extends StatelessWidget {
                     duration: const Duration(milliseconds: 180),
                     padding: const EdgeInsets.all(5),
                     decoration: BoxDecoration(
-                      color: isSelected ? AppColors.primary.withValues(alpha: 0.08) : entries.isNotEmpty ? AppColors.secondaryContainer.withValues(alpha: 0.10) : Colors.transparent,
+                      color: isSelected ? scheme.primaryContainer : entries.isNotEmpty ? scheme.secondaryContainer.withValues(alpha: 0.45) : Colors.transparent,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: isSelected ? AppColors.primary : isToday ? AppColors.secondary : Colors.transparent, width: isSelected || isToday ? 1.5 : 1),
+                      border: Border.all(color: isSelected ? scheme.primary : isToday ? scheme.secondary : Colors.transparent, width: isSelected || isToday ? 1.5 : 1),
                     ),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('${date.day}', style: TextStyle(fontWeight: FontWeight.w800, color: date.weekday >= 6 ? AppColors.error : null)),
+                      Text('${date.day}', style: TextStyle(fontWeight: FontWeight.w800, color: isSelected ? scheme.onPrimaryContainer : date.weekday >= 6 ? scheme.error : scheme.onSurface)),
                       const SizedBox(height: 3),
                       if (entries.isEmpty) const Spacer() else ...[
-                        Row(children: [Icon(allPresent ? Icons.check_circle : Icons.warning_amber_rounded, size: 13, color: allPresent ? AppColors.secondary : Colors.orange), const SizedBox(width: 3), Text('${entries.length}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700))]),
-                        const SizedBox(height: 2),
-                        Text(entries.first.notes.isNotEmpty ? entries.first.notes : (entries.first.present ? '✓' : '×'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, color: Colors.grey.shade700)),
+                        Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(allPresent ? Icons.check_circle : Icons.warning_amber_rounded, size: 13, color: allPresent ? scheme.secondary : Colors.orange), const SizedBox(width: 3), Text('${entries.length}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))]))),
                       ],
                     ]),
                   ),
@@ -277,7 +312,13 @@ class _JournalCard extends StatelessWidget {
         ],
       ),
     );
-    if (confirmed == true) await data.deleteJournalEntry(entry.id);
+    if (confirmed == true) {
+      try {
+        await data.deleteJournalEntry(entry.id);
+      } catch (e) {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
   }
 
   @override
@@ -323,4 +364,19 @@ class _EmptyDay extends StatelessWidget {
       child: Column(children: [Icon(Icons.event_available_outlined, size: 42, color: Colors.grey.shade400), const SizedBox(height: 8), Text(text, style: TextStyle(color: Colors.grey.shade600))]),
     );
   }
+}
+
+class _OverviewMetric extends StatelessWidget {
+  final String label;
+  final int value;
+  const _OverviewMetric({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('$value', style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w700)),
+      Text(label, style: const TextStyle(color: Color(0xFFCAE8E2), fontSize: 12)),
+    ],
+  );
 }

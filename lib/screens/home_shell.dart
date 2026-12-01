@@ -36,7 +36,11 @@ class _HomeShellState extends State<HomeShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final data = context.read<AppData>();
-      await RestorePromptDialog.showIfNeeded(context, data);
+      try {
+        await RestorePromptDialog.showIfNeeded(context, data);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
       if (!mounted) return;
       await WhatsNewDialog.showIfNeeded(context, data.language);
       final update = await UpdateService.checkForUpdate();
@@ -78,7 +82,7 @@ class _HomeShellState extends State<HomeShell> {
         index: _index,
         children: screens,
       ),
-      bottomNavigationBar: NavigationBar(height: 72,
+      bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: [
@@ -112,8 +116,8 @@ class _AppDrawer extends StatelessWidget {
     final data = context.watch<AppData>();
     return Drawer(
       child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: ListView(
+          padding: EdgeInsets.zero,
           children: [
             Container(
               padding: const EdgeInsets.all(20),
@@ -197,7 +201,6 @@ class _AppDrawer extends StatelessWidget {
                     MaterialPageRoute(builder: (_) => const AboutScreen()));
               },
             ),
-            const Spacer(),
             const Divider(height: 1),
             FutureBuilder<PackageInfo>(
               future: PackageInfo.fromPlatform(),

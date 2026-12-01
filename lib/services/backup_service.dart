@@ -12,6 +12,39 @@ import '../models/worker.dart';
 import '../models/workshop.dart';
 
 class BackupService {
+  /// Reject incomplete, unrelated or newer backup formats before any writes.
+  static void validateBackup(Map<String, dynamic> data) {
+    final version = data['backup_version'];
+    if (data['app'] != 'daftar_al_hisab' ||
+        (version != null && (version is! int || version < 1 || version > 3))) {
+      throw const FormatException('Invalid or unsupported Daftar Al-Hisab backup');
+    }
+    for (final key in ['workers', 'workshops', 'journal_entries', 'payments', 'payroll_periods']) {
+      if (key == 'payroll_periods' && data[key] == null && version != 3) continue;
+      final list = data[key];
+      if (list is! List) throw FormatException('Missing backup table: $key');
+      final ids = <String>{};
+      for (final row in list) {
+        if (row is! Map || row['id'] is! String ||
+            (row['id'] as String).trim().isEmpty || !ids.add(row['id'] as String)) {
+          throw FormatException('Invalid or duplicate record in $key');
+        }
+        if (key == 'payroll_periods' &&
+            (row['year'] is! int || row['month'] is! int ||
+             (row['month'] as int) < 1 || (row['month'] as int) > 12 ||
+             !['open', 'closed'].contains(row['status']))) {
+          throw const FormatException('Invalid payroll period');
+        }
+        for (final field in ['created_at', if (key == 'journal_entries' || key == 'payments') 'date']) {
+          final value = row[field];
+          if (value is! String || DateTime.tryParse(value) == null) {
+            throw FormatException('Invalid $field in $key');
+          }
+        }
+      }
+    }
+  }
+
   static Map<String, dynamic> buildBackupMap({
     required List<Worker> workers,
     required List<Workshop> workshops,
@@ -77,9 +110,7 @@ class BackupService {
 
     final content = await File(path).readAsString();
     final json = jsonDecode(content) as Map<String, dynamic>;
-    if (json['app'] != 'daftar_al_hisab') {
-      throw const FormatException('ملف النسخة الاحتياطية غير صالح');
-    }
+    validateBackup(json);
     return json;
   }
 }

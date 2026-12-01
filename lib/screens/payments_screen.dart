@@ -35,9 +35,11 @@ class PaymentsScreen extends StatelessWidget {
     PaymentType type = initial?.type ?? PaymentType.advance;
     DateTime date = initial?.date ?? DateTime.now();
     Payment? createdPayment;
+    bool saving = false;
 
     await showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
           title: Text(initial == null ? data.t('new_payment') : data.t('edit')),
@@ -96,13 +98,14 @@ class PaymentsScreen extends StatelessWidget {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx),
+                onPressed: saving ? null : () => Navigator.pop(ctx),
                 child: Text(data.t('cancel'))),
             FilledButton(
-              onPressed: () async {
+              onPressed: saving ? null : () async {
+                if (saving) return;
                 final amount = double.tryParse(
                     amountController.text.trim().replaceAll(',', '.'));
-                if (amount == null || amount <= 0) {
+                if (amount == null || !amount.isFinite || amount <= 0) {
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                       content: Text(_localized(data,
                           'أدخل مبلغًا صحيحًا أكبر من صفر',
@@ -110,6 +113,8 @@ class PaymentsScreen extends StatelessWidget {
                           'Sıfırdan büyük geçerli bir tutar girin'))));
                   return;
                 }
+                setState(() => saving = true);
+                try {
                 if (initial == null) {
                   createdPayment = await data.addPayment(
                     workerId: workerId,
@@ -119,14 +124,21 @@ class PaymentsScreen extends StatelessWidget {
                     date: date,
                   );
                 } else {
-                  initial
+                  final updated = Payment.fromMap(initial.toMap())
                     ..amount = amount
                     ..type = type
                     ..notes = notesController.text.trim()
                     ..date = date;
-                  await data.updatePayment(initial);
+                  await data.updatePayment(updated);
                 }
                 if (ctx.mounted) Navigator.pop(ctx);
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+                  }
+                } finally {
+                  if (ctx.mounted) setState(() => saving = false);
+                }
               },
               child: Text(data.t('save')),
             ),
@@ -186,8 +198,14 @@ class PaymentsScreen extends StatelessWidget {
         ],
       ),
     );
-    if (result == true) await data.deletePayment(payment.id);
-    return result ?? false;
+    if (result != true) return false;
+    try {
+      await data.deletePayment(payment.id);
+      return true;
+    } catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      return false;
+    }
   }
 
   @override

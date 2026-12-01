@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../db/database_helper.dart';
 import '../l10n/app_localizations.dart';
@@ -66,11 +67,15 @@ class AppData extends ChangeNotifier {
     await reloadAll();
 
     if (dailyReminder) {
-      await NotificationService.instance.scheduleDailyReminder(
-        hour: reminderHour,
-        minute: reminderMinute,
-        language: language,
-      );
+      try {
+        await NotificationService.instance.scheduleDailyReminder(
+          hour: reminderHour,
+          minute: reminderMinute,
+          language: language,
+        );
+      } catch (e) {
+        debugPrint('Reminder initialization failed: $e');
+      }
     }
 
     // Silently restore a previous Google session (no UI) so cloud backup
@@ -81,26 +86,20 @@ class AppData extends ChangeNotifier {
   }
 
   Future<void> reloadAll() async {
-    isLoading = true;
-    notifyListeners();
     final db = await _dbHelper.database;
-    final workshopMaps = await db.query('workshops', orderBy: 'created_at DESC');
-    final workerMaps = await db.query('workers', orderBy: 'created_at DESC');
-    final journalMaps = await db.query('journal_entries', orderBy: 'date DESC');
-    final paymentMaps = await db.query('payments', orderBy: 'date DESC');
-    final payrollMaps = await db.query('payroll_periods', orderBy: 'year DESC, month DESC');
-
-    workshops = workshopMaps.map((e) => Workshop.fromMap(e)).toList();
-    workers = workerMaps.map((e) => Worker.fromMap(e)).toList();
-    journalEntries = journalMaps.map((e) => JournalEntry.fromMap(e)).toList();
-    payments = paymentMaps.map((e) => Payment.fromMap(e)).toList();
-    payrollPeriods = payrollMaps.map((e) => PayrollPeriod.fromMap(e)).toList();
-    final ledgerRows = await db.rawQuery('SELECT COUNT(*) AS count FROM account_transactions');
-    final ledgerCount = (ledgerRows.first['count'] as num?)?.toInt() ?? 0;
-    if (ledgerCount == 0 && (journalEntries.isNotEmpty || payments.isNotEmpty)) {
-      await rebuildAccountingLedger();
-    }
-
+    await db.transaction((txn) async {
+      final newWorkshops = (await txn.query('workshops', orderBy: 'created_at DESC')).map(Workshop.fromMap).toList();
+      final newWorkers = (await txn.query('workers', orderBy: 'created_at DESC')).map(Worker.fromMap).toList();
+      final newEntries = (await txn.query('journal_entries', orderBy: 'date DESC')).map(JournalEntry.fromMap).toList();
+      final newPayments = (await txn.query('payments', orderBy: 'date DESC')).map(Payment.fromMap).toList();
+      final newPeriods = (await txn.query('payroll_periods', orderBy: 'year DESC, month DESC')).map(PayrollPeriod.fromMap).toList();
+      await _rebuildLedger(txn, newEntries, newPayments);
+      workshops = newWorkshops;
+      workers = newWorkers;
+      journalEntries = newEntries;
+      payments = newPayments;
+      payrollPeriods = newPeriods;
+    });
     isLoading = false;
     notifyListeners();
   }
@@ -156,6 +155,7 @@ class AppData extends ChangeNotifier {
   }
 
   Future<void> signOutFromCloud() async {
+    _autoBackupDebounce?.cancel();
     await CloudBackupService.signOut();
     cloudAccountEmail = null;
     notifyListeners();
@@ -175,7 +175,7 @@ class AppData extends ChangeNotifier {
   /// "Backup now" button, and internally after every data change when auto
   /// backup is enabled).
   Future<bool> backupNowToCloud() async {
-    if (!isCloudSignedIn) return false;
+    if (!isCloudSignedIn || cloudBackupInProgress || isLoading) return false;
     cloudBackupInProgress = true;
     notifyListeners();
     try {
@@ -218,7 +218,11 @@ class AppData extends ChangeNotifier {
     if (!autoCloudBackup || !isCloudSignedIn) return;
     _autoBackupDebounce?.cancel();
     _autoBackupDebounce = Timer(const Duration(seconds: 6), () {
-      backupNowToCloud();
+      if (cloudBackupInProgress || isLoading) {
+        _scheduleAutoBackup();
+      } else {
+        unawaited(backupNowToCloud());
+      }
     });
   }
 
@@ -325,6 +329,7 @@ class AppData extends ChangeNotifier {
   Future<Workshop> findOrCreateWorkshopByName(String name,
       {String location = ''}) async {
     final trimmed = name.trim();
+    if (trimmed.isEmpty) throw ArgumentError('Workshop name is required');
     final existing = workshops.firstWhere(
       (w) => w.name.trim().toLowerCase() == trimmed.toLowerCase(),
       orElse: () => Workshop(id: '', name: ''),
@@ -360,9 +365,20 @@ class AppData extends ChangeNotifier {
 
   Future<void> deleteWorkshop(String id) async {
     final db = await _dbHelper.database;
-    await db.delete('workshops', where: 'id = ?', whereArgs: [id]);
+    for (final entry in entriesForWorkshop(id)) {
+      _ensurePeriodOpen(entry.date);
+    }
+    await db.transaction((txn) async {
+      await txn.delete('account_transactions',
+          where: 'reference_type = ? AND reference_id IN (SELECT id FROM journal_entries WHERE workshop_id = ?)',
+          whereArgs: ['journal', id]);
+      await txn.delete('workshops', where: 'id = ?', whereArgs: [id]);
+    });
     workshops.removeWhere((w) => w.id == id);
     journalEntries.removeWhere((j) => j.workshopId == id);
+    for (final worker in workers) {
+      if (worker.defaultWorkshopId == id) worker.defaultWorkshopId = null;
+    }
     notifyListeners();
     _scheduleAutoBackup();
   }
@@ -414,7 +430,14 @@ class AppData extends ChangeNotifier {
 
   Future<void> deleteWorker(String id) async {
     final db = await _dbHelper.database;
+    for (final entry in entriesForWorker(id)) {
+      _ensurePeriodOpen(entry.date);
+    }
+    for (final payment in paymentsForWorker(id)) {
+      _ensurePeriodOpen(payment.date);
+    }
     await db.delete('workers', where: 'id = ?', whereArgs: [id]);
+    if (myWorkerId == id) await setMyWorkerId(null);
     workers.removeWhere((w) => w.id == id);
     journalEntries.removeWhere((j) => j.workerId == id);
     payments.removeWhere((p) => p.workerId == id);
@@ -426,6 +449,7 @@ class AppData extends ChangeNotifier {
   Future<Worker> findOrCreateWorkerByName(String name,
       {String profession = ''}) async {
     final trimmed = name.trim();
+    if (trimmed.isEmpty) throw ArgumentError('Worker name is required');
     final existing = workers.firstWhere(
       (w) => w.name.trim().toLowerCase() == trimmed.toLowerCase(),
       orElse: () => Worker(id: '', name: ''),
@@ -514,6 +538,7 @@ class AppData extends ChangeNotifier {
   }) async {
     final entryDate = date ?? DateTime.now();
     _ensurePeriodOpen(entryDate);
+    _validateJournalAmounts(wage, workFraction, overtimeHours, overtimeRate, deduction);
     final worker = await findOrCreateWorkerByName(workerName);
     final workshop = await findOrCreateWorkshopByName(workshopName);
 
@@ -532,12 +557,34 @@ class AppData extends ChangeNotifier {
     );
 
     final db = await _dbHelper.database;
-    await db.insert('journal_entries', entry.toMap());
-    await _upsertJournalLedger(entry);
+    await db.transaction((txn) async {
+      await txn.insert('journal_entries', entry.toMap());
+      await _upsertJournalLedger(txn, entry);
+    });
     journalEntries.insert(0, entry);
     notifyListeners();
     _scheduleAutoBackup();
     return entry;
+  }
+
+  /// Saves an entire batch atomically using selected IDs, not ambiguous names.
+  Future<void> addJournalBatch(List<JournalEntry> entries) async {
+    if (entries.isEmpty) return;
+    for (final entry in entries) {
+      _ensurePeriodOpen(entry.date);
+      _validateJournalAmounts(entry.wage, entry.workFraction, entry.overtimeHours,
+          entry.overtimeRate, entry.deduction);
+    }
+    final db = await _dbHelper.database;
+    await db.transaction((txn) async {
+      for (final entry in entries) {
+        await txn.insert('journal_entries', entry.toMap());
+        await _upsertJournalLedger(txn, entry);
+      }
+    });
+    journalEntries.insertAll(0, entries);
+    notifyListeners();
+    _scheduleAutoBackup();
   }
 
   /// Throws when a journal/payment belongs to a closed payroll period.
@@ -549,12 +596,31 @@ class AppData extends ChangeNotifier {
     }
   }
 
+  static void _validateJournalAmounts(double wage, double fraction,
+      double hours, double rate, double deduction) {
+    if ([wage, fraction, hours, rate, deduction].any((v) => !v.isFinite || v < 0) ||
+        fraction > 1 || !(wage * fraction + hours * rate - deduction).isFinite) {
+      throw ArgumentError('Invalid work entry amounts');
+    }
+  }
+
+  Future<void> _checkStoredDate(DatabaseExecutor db, String table, String id) async {
+    final rows = await db.query(table, columns: ['date'], where: 'id = ?', whereArgs: [id]);
+    if (rows.isEmpty) throw StateError('Record not found');
+    _ensurePeriodOpen(DateTime.parse(rows.single['date'] as String));
+  }
+
   Future<void> updateJournalEntry(JournalEntry entry) async {
     _ensurePeriodOpen(entry.date);
+    _validateJournalAmounts(entry.wage, entry.workFraction, entry.overtimeHours,
+        entry.overtimeRate, entry.deduction);
     final db = await _dbHelper.database;
-    await db.update('journal_entries', entry.toMap(),
-        where: 'id = ?', whereArgs: [entry.id]);
-    await _upsertJournalLedger(entry);
+    await db.transaction((txn) async {
+      await _checkStoredDate(txn, 'journal_entries', entry.id);
+      await txn.update('journal_entries', entry.toMap(),
+          where: 'id = ?', whereArgs: [entry.id]);
+      await _upsertJournalLedger(txn, entry);
+    });
     final index = journalEntries.indexWhere((j) => j.id == entry.id);
     if (index != -1) journalEntries[index] = entry;
     notifyListeners();
@@ -565,8 +631,11 @@ class AppData extends ChangeNotifier {
     final entry = journalEntries.firstWhere((j) => j.id == id);
     _ensurePeriodOpen(entry.date);
     final db = await _dbHelper.database;
-    await db.delete('journal_entries', where: 'id = ?', whereArgs: [id]);
-    await _deleteLedgerReference('journal', id);
+    await db.transaction((txn) async {
+      await _checkStoredDate(txn, 'journal_entries', id);
+      await txn.delete('journal_entries', where: 'id = ?', whereArgs: [id]);
+      await _deleteLedgerReference(txn, 'journal', id);
+    });
     journalEntries.removeWhere((j) => j.id == id);
     notifyListeners();
     _scheduleAutoBackup();
@@ -574,8 +643,7 @@ class AppData extends ChangeNotifier {
 
   // ---------------- Accounting ledger ----------------
 
-  Future<void> _upsertJournalLedger(JournalEntry entry) async {
-    final db = await _dbHelper.database;
+  Future<void> _upsertJournalLedger(DatabaseExecutor db, JournalEntry entry) async {
     final amount = entry.calculatedWage;
     final existing = await db.query('account_transactions', where: 'reference_type = ? AND reference_id = ?', whereArgs: ['journal', entry.id], limit: 1);
     final map = {
@@ -591,8 +659,7 @@ class AppData extends ChangeNotifier {
     }
   }
 
-  Future<void> _upsertPaymentLedger(Payment payment) async {
-    final db = await _dbHelper.database;
+  Future<void> _upsertPaymentLedger(DatabaseExecutor db, Payment payment) async {
     final existing = await db.query('account_transactions', where: 'reference_type = ? AND reference_id = ?', whereArgs: ['payment', payment.id], limit: 1);
     final map = {
       'id': existing.isEmpty ? 'ledger-p-${payment.id}' : existing.first['id'], 'worker_id': payment.workerId,
@@ -607,19 +674,25 @@ class AppData extends ChangeNotifier {
     }
   }
 
-  Future<void> _deleteLedgerReference(String type, String id) async {
-    final db = await _dbHelper.database;
+  Future<void> _deleteLedgerReference(DatabaseExecutor db, String type, String id) async {
     await db.delete('account_transactions', where: 'reference_type = ? AND reference_id = ?', whereArgs: [type, id]);
   }
 
   Future<void> rebuildAccountingLedger() async {
     final db = await _dbHelper.database;
+    await db.transaction((txn) async {
+      await _rebuildLedger(txn, journalEntries, payments);
+    });
+  }
+
+  Future<void> _rebuildLedger(DatabaseExecutor db, List<JournalEntry> entries,
+      List<Payment> allPayments) async {
     await db.delete('account_transactions');
-    for (final j in journalEntries) {
-      await _upsertJournalLedger(j);
+    for (final j in entries) {
+      await _upsertJournalLedger(db, j);
     }
-    for (final p in payments) {
-      await _upsertPaymentLedger(p);
+    for (final p in allPayments) {
+      await _upsertPaymentLedger(db, p);
     }
   }
 
@@ -657,6 +730,7 @@ class AppData extends ChangeNotifier {
   }) async {
     final paymentDate = date ?? DateTime.now();
     _ensurePeriodOpen(paymentDate);
+    if (!amount.isFinite || amount <= 0) throw ArgumentError('Invalid payment amount');
     final payment = Payment(
       id: _uuid.v4(),
       workerId: workerId,
@@ -666,8 +740,10 @@ class AppData extends ChangeNotifier {
       notes: notes,
     );
     final db = await _dbHelper.database;
-    await db.insert('payments', payment.toMap());
-    await _upsertPaymentLedger(payment);
+    await db.transaction((txn) async {
+      await txn.insert('payments', payment.toMap());
+      await _upsertPaymentLedger(txn, payment);
+    });
     payments.insert(0, payment);
     notifyListeners();
     _scheduleAutoBackup();
@@ -676,10 +752,14 @@ class AppData extends ChangeNotifier {
 
   Future<void> updatePayment(Payment payment) async {
     _ensurePeriodOpen(payment.date);
+    if (!payment.amount.isFinite || payment.amount <= 0) throw ArgumentError('Invalid payment amount');
     final db = await _dbHelper.database;
-    await db.update('payments', payment.toMap(),
-        where: 'id = ?', whereArgs: [payment.id]);
-    await _upsertPaymentLedger(payment);
+    await db.transaction((txn) async {
+      await _checkStoredDate(txn, 'payments', payment.id);
+      await txn.update('payments', payment.toMap(),
+          where: 'id = ?', whereArgs: [payment.id]);
+      await _upsertPaymentLedger(txn, payment);
+    });
     final index = payments.indexWhere((p) => p.id == payment.id);
     if (index != -1) payments[index] = payment;
     notifyListeners();
@@ -690,8 +770,11 @@ class AppData extends ChangeNotifier {
     final payment = payments.firstWhere((p) => p.id == id);
     _ensurePeriodOpen(payment.date);
     final db = await _dbHelper.database;
-    await db.delete('payments', where: 'id = ?', whereArgs: [id]);
-    await _deleteLedgerReference('payment', id);
+    await db.transaction((txn) async {
+      await _checkStoredDate(txn, 'payments', id);
+      await txn.delete('payments', where: 'id = ?', whereArgs: [id]);
+      await _deleteLedgerReference(txn, 'payment', id);
+    });
     payments.removeWhere((p) => p.id == id);
     notifyListeners();
     _scheduleAutoBackup();
@@ -712,35 +795,50 @@ class AppData extends ChangeNotifier {
   }
 
   Future<void> wipeAllData() async {
+    _autoBackupDebounce?.cancel();
     await _dbHelper.wipeAllData();
+    await setMyWorkerId(null);
     await reloadAll();
   }
 
   /// Replaces all local data with the contents of a previously exported
   /// backup (see BackupService.exportAndShare for the JSON shape).
   Future<void> importBackup(Map<String, dynamic> json) async {
-    await _dbHelper.wipeAllData();
+    BackupService.validateBackup(json);
+    List<Map<String, dynamic>> rows(String key) =>
+        ((json[key] as List?) ?? const []).map((row) => Map<String, dynamic>.from(row as Map)).toList();
+    final entries = rows('journal_entries').map(JournalEntry.fromMap).toList();
+    final allPayments = rows('payments').map(Payment.fromMap).toList();
+    for (final entry in entries) {
+      _validateJournalAmounts(entry.wage, entry.workFraction, entry.overtimeHours,
+          entry.overtimeRate, entry.deduction);
+    }
+    for (final payment in allPayments) {
+      if (!payment.amount.isFinite || payment.amount <= 0) {
+        throw const FormatException('Invalid payment amount');
+      }
+    }
+    // Validate model fields before opening the transaction.
+    final importedWorkers = rows('workers').map(Worker.fromMap).toList();
+    final importedWorkshops = rows('workshops').map(Workshop.fromMap).toList();
+    final importedPeriods = rows('payroll_periods').map(PayrollPeriod.fromMap).toList();
+    _autoBackupDebounce?.cancel();
     final db = await _dbHelper.database;
-
-    final batch = db.batch();
-    for (final w in (json['workshops'] as List<dynamic>? ?? [])) {
-      batch.insert('workshops', Map<String, dynamic>.from(w as Map));
+    await db.transaction((txn) async {
+      await _dbHelper.clearTables(txn);
+      final batch = txn.batch();
+      for (final w in importedWorkshops) { batch.insert('workshops', w.toMap()); }
+      for (final w in importedWorkers) { batch.insert('workers', w.toMap()); }
+      for (final j in entries) { batch.insert('journal_entries', j.toMap()); }
+      for (final p in allPayments) { batch.insert('payments', p.toMap()); }
+      for (final p in importedPeriods) { batch.insert('payroll_periods', p.toMap()); }
+      await batch.commit(noResult: true);
+      await _rebuildLedger(txn, entries, allPayments);
+    });
+    if (myWorkerId != null && !importedWorkers.any((w) => w.id == myWorkerId)) {
+      await setMyWorkerId(null);
     }
-    for (final w in (json['workers'] as List<dynamic>? ?? [])) {
-      batch.insert('workers', Map<String, dynamic>.from(w as Map));
-    }
-    for (final j in (json['journal_entries'] as List<dynamic>? ?? [])) {
-      batch.insert('journal_entries', Map<String, dynamic>.from(j as Map));
-    }
-    for (final p in (json['payments'] as List<dynamic>? ?? [])) {
-      batch.insert('payments', Map<String, dynamic>.from(p as Map));
-    }
-    for (final p in (json['payroll_periods'] as List<dynamic>? ?? [])) {
-      batch.insert('payroll_periods', Map<String, dynamic>.from(p as Map));
-    }
-    await batch.commit(noResult: true);
     await reloadAll();
-    await rebuildAccountingLedger();
   }
 }
 
